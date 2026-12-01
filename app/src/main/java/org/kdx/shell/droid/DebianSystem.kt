@@ -240,6 +240,12 @@ class DebianSystem(
                 "APT::Install-Recommends \"false\";\nDpkg::Options { \"--force-confold\"; };\n"
         )
         writeDpkgConfig()
+        // never Rust coreutils (see DebianRepo.AVOID): its commands don't run under proot
+        File(apt, "preferences.d").mkdirs()
+        File(apt, "preferences.d/droidsystem-coreutils").writeText(
+            "# DroidSystem runs under proot, where uutils (Rust coreutils) can't tell its commands apart: keep GNU coreutils\n" +
+                "Package: ${DebianRepo.AVOID.joinToString(" ")}\nPin: release *\nPin-Priority: -1\n"
+        )
         File(root, "etc/os-release").let { f ->
             Files.deleteIfExists(f.toPath())
             f.writeText(distro.osRelease())
@@ -339,7 +345,7 @@ class DebianSystem(
 
     companion object {
         /** Bump when applyDroidLayer changes. 2: app-window Openbox config, xdotool/dbus in display-setup. */
-        const val LAYER_VERSION = 11 // 11: installers retry (phone networks drop), Plasma X11 session on Ubuntu; 10: droidsystem-pack; 3: bwrap stand-in, 4: sound, 5: plasma-setup, 6: dpkg excludes, 7: bazaar-setup, 8: windsystem
+        const val LAYER_VERSION = 12 // 12: pin away Rust coreutils (Ubuntu 26.04); 11: installers retry (phone networks drop), Plasma X11 session on Ubuntu; 10: droidsystem-pack; 3: bwrap stand-in, 4: sound, 5: plasma-setup, 6: dpkg excludes, 7: bazaar-setup, 8: windsystem
 
         val DPKG_CONFIG = """force-unsafe-io
             |path-exclude=/usr/share/locale/*

@@ -79,10 +79,11 @@ class DebianRepo(
         flush()
     }
 
-    /** Resolves a package name (or virtual package) to a real package. */
+    /** Resolves a package name (or virtual package) to a real package, never one of [AVOID]. */
     fun resolve(name: String, chosen: Set<String> = emptySet()): DebPackage? {
+        if (name in AVOID) return null
         packages[name]?.let { return it }
-        val prov = providers[name] ?: return null
+        val prov = providers[name]?.filter { it !in AVOID }?.takeIf { it.isNotEmpty() } ?: return null
         return (prov.firstOrNull { it in chosen } ?: prov.first()).let { packages[it] }
     }
 
@@ -112,6 +113,15 @@ class DebianRepo(
 
     companion object {
         private val WANTED = setOf("Package", "Version", "Priority", "Essential", "Pre-Depends", "Depends", "Provides", "Filename", "SHA256", "Size")
+        /**
+         * Packages DroidSystem never installs, so an alternative is picked instead. Ubuntu 26.04 makes uutils (Rust
+         * coreutils) the default: one program for every command (env, ls, cp…) that tells them apart by the name it
+         * was started as – under proot that name is proot's own ("prooted-123-abc"), so every command fails with
+         * "coreutils: unknown program" and nothing installs. coreutils' other choice, coreutils-from-gnu (GNU
+         * coreutils, one program per command), works. DebianSystem also pins these away so apt never switches back.
+         */
+        val AVOID = setOf("coreutils-from-uutils", "rust-coreutils")
+
         val DEFAULT_EXTRA = listOf("ca-certificates", "debian-archive-keyring", "less", "nano", "procps", "sensible-utils")
 
         fun parseDeps(s: String): List<List<String>> = s.split(',').map { it.trim() }.filter { it.isNotEmpty() }.map { group ->
