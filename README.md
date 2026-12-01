@@ -7,6 +7,11 @@ It runs as a **home-screen launcher**, so it can fully replace your Android home
 ### ⬇️ [Download KDX (APK)](https://github.com/noahnoahg1234/KDE-ON-ANDROID/releases/latest/download/KDX.apk)
 Always the newest build. Install it, then set KDX as your home app (see [Install](#install)).
 
+> ### 💿 New: BootBox – boot ISOs and USB drives on your phone
+> Pick any `.iso`/`.img` file, or plug in a bootable USB stick (USB-OTG), and boot it in a virtual PC – Linux live
+> systems, installers, rescue disks, DOS, older Windows. No root needed.
+> **Kickoff → System → BootBox** · [How it works](#bootbox-boot-isos-and-usb-drives)
+
 | Desktop | Kickoff | KRunner | Floating windows |
 |---|---|---|---|
 | ![](docs/screenshots/desktop.jpg) | ![](docs/screenshots/kickoff.jpg) | ![](docs/screenshots/krunner.jpg) | ![](docs/screenshots/windows.jpg) |
@@ -14,6 +19,12 @@ Always the newest build. Install it, then set KDX as your home app (see [Install
 | ![](docs/screenshots/overview.jpg) | ![](docs/screenshots/settings-dark.jpg) | ![](docs/screenshots/calendar.jpg) | ![](docs/screenshots/konsole.jpg) |
 
 ## Features
+
+### BootBox: boot ISOs and USB drives
+- **Boot any ISO or disk image** picked with Android's file picker, in a virtual PC (QEMU inside DroidSystem).
+- **Boot real USB drives** plugged in with USB-OTG: KDX reads them itself, read-only unless you allow changes.
+- Saved machines with a virtual hard disk to install onto, BIOS/UEFI, PC / older PC / ARM64, power and CD controls.
+- Details: [BootBox](#bootbox-boot-isos-and-usb-drives).
 
 ### Plasma shell
 - **Panel** with application launcher, KRunner button, pager, task manager and system tray (battery, clock, Klipper). Can sit at the bottom or the top.
@@ -329,6 +340,32 @@ VPN app.
 never are. Learned servers are listed with an "Allow" button. To get an app's reward for watching an ad, use
 **Pause 5 min** (blocking resumes by itself) or add the app to **Apps where ads aren't blocked**, which takes it out
 of the VPN entirely.
+
+## BootBox (boot ISOs and USB drives)
+**BootBox** (Kickoff → System) boots ISO images and USB drives on the phone, in a virtual PC: QEMU running inside
+DroidSystem 2, shown in KDX's own VNC view. No root needed.
+- **Install:** `bootbox-setup` (QEMU, SeaBIOS and OVMF UEFI firmware from Ubuntu's/Debian's packages, about 150 MB).
+  `bootbox-setup arm` adds ARM64 machines.
+- **Boot an ISO:** pick any `.iso` or `.img` with Android's file picker (Downloads, SD card, a USB drive's files…).
+  KDX opens it and hands it to QEMU over a small built-in NBD server, so files outside DroidSystem and content://
+  documents work without extra permissions. The disc can be changed or ejected while the machine runs.
+- **Boot a USB drive:** plug in a bootable USB stick (made with Rufus, Etcher, Ventoy, `dd`…) with a USB-OTG adapter.
+  Android doesn't give apps block devices, so KDX reads the drive itself through Android's USB host API (its own USB
+  mass-storage / SCSI driver) and the virtual PC sees it as a USB stick it boots from. By default nothing is written
+  to the drive: changes go to a temporary overlay that's dropped at power-off. *Allow changes to the USB drive* writes
+  them through (to install onto the stick or keep a live system's persistence).
+- **Virtual hard disk:** optional, 8–128 GB (qcow2, grows as it fills), to install the booted system and boot it
+  later from *Hard disk*.
+- **Machines:** each keeps its media and settings: memory, processors, PC / older PC (DOS, Windows 98/XP) / ARM64,
+  BIOS or UEFI, graphics (standard, VirtIO, Cirrus), internet (shared from the phone), boot order.
+- **Controls:** power button (the system shuts down cleanly), Ctrl+Alt+Del, reset, pause, change/eject CD, turn off.
+  Touch works as an absolute mouse (tap = click, hold = right-click, drag = drag) and the guest's mouse pointer is
+  drawn; a real mouse and keyboard work too. Logs are in *Android/BootBox/Logs*.
+- **Speed:** Android doesn't let apps use the CPU's virtualization (no KVM), so the virtual CPU is emulated. Installers,
+  live Linux systems, rescue and partitioning tools, DOS and older Windows run fine; big modern desktops are slow.
+
+Test: `./gradlew testDebugUnitTest --tests '*BootBoxTest*'` (NBD server, USB SCSI driver against a simulated drive,
+QEMU command lines; with QEMU installed it also boots a simulated USB stick in QEMU and checks its screen over VNC).
 
 ## Privacy VPN
 **Privacy VPN** (in Kickoff) hides your IP address, traffic and location from apps, websites and the network you're
