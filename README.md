@@ -4,6 +4,11 @@ KDX is a native Android app (Kotlin + Jetpack Compose) that brings the KDE Plasm
 desktop experience to phones, tablets and desktop-mode Android (DeX, Chromebooks, external displays).
 It runs as a **home-screen launcher**, so it can fully replace your Android home screen.
 
+> ### 💿 New: BootBox – boot ISOs and USB drives on your phone
+> Pick any `.iso`/`.img` file, or plug in a bootable USB stick (USB-OTG), and boot it in a virtual PC – Linux live
+> systems, installers, rescue disks, DOS, older Windows. No root needed.
+> **Kickoff → System → BootBox** · [How it works](#bootbox-boot-isos-and-usb-drives)
+
 | Desktop | Kickoff | KRunner | Floating windows |
 |---|---|---|---|
 | ![](docs/screenshots/desktop.jpg) | ![](docs/screenshots/kickoff.jpg) | ![](docs/screenshots/krunner.jpg) | ![](docs/screenshots/windows.jpg) |
@@ -11,6 +16,12 @@ It runs as a **home-screen launcher**, so it can fully replace your Android home
 | ![](docs/screenshots/overview.jpg) | ![](docs/screenshots/settings-dark.jpg) | ![](docs/screenshots/calendar.jpg) | ![](docs/screenshots/konsole.jpg) |
 
 ## Features
+
+### BootBox: boot ISOs and USB drives
+- **Boot any ISO or disk image** picked with Android's file picker, in a virtual PC (QEMU inside DroidSystem).
+- **Boot real USB drives** plugged in with USB-OTG: KDX reads them itself, read-only unless you allow changes.
+- Saved machines with a virtual hard disk to install onto, BIOS/UEFI, PC / older PC / ARM64, power and CD controls.
+- Details: [BootBox](#bootbox-boot-isos-and-usb-drives).
 
 ### Plasma shell
 - **Panel** with application launcher, KRunner button, pager, task manager and system tray (battery, clock, Klipper). Can sit at the bottom or the top.
