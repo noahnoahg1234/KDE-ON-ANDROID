@@ -21,7 +21,17 @@ class RfbClient(
     private val useFence: Boolean = true,
     /** Ask for the X server's own pixel layout (B,G,R,pad bytes): no conversion on the server side. */
     val serverOrder: Boolean = false,
+    /** Keep the pointer shape the server sends ([cursor]) so the viewer can draw it (BootBox); else it's dropped. */
+    val keepCursor: Boolean = false,
 ) {
+    /** The pointer's picture: ARGB pixels, size and hot spot (only with [keepCursor]). */
+    class Cursor(val width: Int, val height: Int, val hotX: Int, val hotY: Int, val argb: IntArray)
+    @Volatile var cursor: Cursor? = null; private set
+    var onCursor: (Cursor) -> Unit = {}
+    /** Where the pointer was last sent (framebuffer pixels). */
+    val pointerX get() = lastX
+    val pointerY get() = lastY
+
     @Volatile var width = 0; private set
     @Volatile var height = 0; private set
     /** Framebuffer, 4 bytes per pixel in R,G,B,A order (= Android Bitmap.Config.ARGB_8888 memory layout). */
@@ -202,8 +212,21 @@ class RfbClient(
                     canResize = true
                     if (y == 0 && (w != width || h != height)) resizeTo(w, h)
                 }
-                -239 -> { // Cursor shape: read and discard, so no pointer is ever shown
-                    input.skipBytes(w * h * 4 + (w + 7) / 8 * h)
+                -239 -> { // Cursor shape: x/y are its hot spot. Discarded (no pointer is shown) unless keepCursor
+                    if (!keepCursor) input.skipBytes(w * h * 4 + (w + 7) / 8 * h)
+                    else {
+                        val px = ByteArray(w * h * 4).also { input.readFully(it) }
+                        val stride = (w + 7) / 8
+                        val mask = ByteArray(stride * h).also { input.readFully(it) }
+                        val argb = IntArray(w * h) { i ->
+                            val cx = i % w; val cy = i / w
+                            val visible = (mask[cy * stride + cx / 8].toInt() shr (7 - cx % 8)) and 1 != 0
+                            val k = i * 4
+                            val (r, g, b) = if (serverOrder) Triple(px[k + 2], px[k + 1], px[k]) else Triple(px[k], px[k + 1], px[k + 2])
+                            if (!visible) 0 else (0xFF shl 24) or ((r.toInt() and 0xFF) shl 16) or ((g.toInt() and 0xFF) shl 8) or (b.toInt() and 0xFF)
+                        }
+                        if (w > 0 && h > 0) Cursor(w, h, x, y, argb).also { cursor = it; onCursor(it) }
+                    }
                 }
                 else -> throw IOException("Unsupported encoding $enc")
             }

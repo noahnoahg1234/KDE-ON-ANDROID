@@ -55,6 +55,8 @@ enum class KApp(
     PLASMA("KDE Plasma", "Real KDE Plasma desktop", Icons.Filled.Dashboard, "System", "kde plasma desktop real linux kwin dolphin konsole kate"),
     /** WindSystem: Windows programs with Wine (box64 on ARM), with a taskbar, start menu, search and clock. */
     WINDSYSTEM("WindSystem", "Windows programs", Icons.Filled.Air, "System", "windows wine exe msi windsystem win10 programs games"),
+    /** BootBox: boots ISO images and USB drives in a virtual PC (QEMU in DroidSystem). */
+    BOOTBOX("BootBox", "Boot ISOs and USB drives", Icons.Filled.Usb, "System", "iso usb boot vm virtual machine qemu emulator pc live linux installer otg"),
     /** Privacy VPN: all traffic through Tor (or the user's proxy), fake GPS location. */
     PRIVACY("Privacy VPN", "Hide your IP and location", Icons.Filled.VpnLock, "System", "vpn tor privacy ip location proxy socks anonymous hide gps"),
     /** Shows the X display that DroidSystem's Linux apps (apt and Flatpak) draw on. */
@@ -62,7 +64,7 @@ enum class KApp(
     ;
 
     /** Apps that belong to DroidSystem rather than KDX itself. */
-    val droidOnly get() = this == BAZAAR || this == LINUXDISPLAY || this == PLASMA || this == WINDSYSTEM
+    val droidOnly get() = this == BAZAAR || this == LINUXDISPLAY || this == PLASMA || this == WINDSYSTEM || this == BOOTBOX
 
     val key get() = "kdx:$name"
 }
@@ -754,6 +756,152 @@ class KdxState(app: Application) : AndroidViewModel(app) {
         windows.filter { it.app == KApp.WINDSYSTEM }.forEach { close(it) }
     }
 
+    // ---- BootBox (boot ISOs and USB drives in a virtual PC, see droid/BootBox.kt) ----
+    val bootMachines = mutableStateListOf<org.kdx.shell.droid.BootBox.Machine>().apply {
+        addAll(org.kdx.shell.droid.BootBox.loadAll(prefs.getString("bootbox.machines", null)))
+    }
+    /** Running machines by id. */
+    val bootSessions = androidx.compose.runtime.mutableStateMapOf<String, org.kdx.shell.droid.BootSession>()
+    /** What a starting machine is doing ("Opening the boot media…"), by id. */
+    val bootStatus = androidx.compose.runtime.mutableStateMapOf<String, String>()
+    /** Why a machine couldn't start or stopped, by id (shown in its window). */
+    val bootErrors = androidx.compose.runtime.mutableStateMapOf<String, String>()
+    /** Machines still starting (closing their window cancels the start). */
+    private val bootStarting = java.util.concurrent.ConcurrentHashMap<String, org.kdx.shell.droid.BootSession>()
+
+    fun saveBootMachine(m: org.kdx.shell.droid.BootBox.Machine) {
+        val i = bootMachines.indexOfFirst { it.id == m.id }
+        if (i >= 0) bootMachines[i] = m else bootMachines.add(m)
+        prefs.edit().putString("bootbox.machines", org.kdx.shell.droid.BootBox.saveAll(bootMachines)).apply()
+    }
+
+    /** Deletes a machine and its virtual hard disk. */
+    fun deleteBootMachine(m: org.kdx.shell.droid.BootBox.Machine) {
+        stopMachine(m.id)
+        bootMachines.removeAll { it.id == m.id }
+        prefs.edit().putString("bootbox.machines", org.kdx.shell.droid.BootBox.saveAll(bootMachines)).apply()
+        listOf(m.cdrom, m.usb).filterNotNull().filter { it.startsWith("content://") && bootMachines.none { o -> o.cdrom == it } }
+            .forEach { uri -> runCatching { ctx.contentResolver.releasePersistableUriPermission(android.net.Uri.parse(uri), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
+        val deb = debian ?: return
+        viewModelScope.launch(Dispatchers.IO + guard) { File(deb.root, "${org.kdx.shell.droid.BootBox.VM_DIR}/${m.id}".removePrefix("/")).deleteRecursively() }
+    }
+
+    /** Phone's RAM in MB (for the default machine size). */
+    fun totalRamMb(): Long = runCatching {
+        val mi = android.app.ActivityManager.MemoryInfo()
+        (ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(mi)
+        mi.totalMem / 1048576
+    }.getOrDefault(4096L)
+
+    fun usbDrives(): List<org.kdx.shell.droid.AndroidUsbDrives.Drive> = org.kdx.shell.droid.AndroidUsbDrives.list(ctx)
+
+    fun requestUsb(d: org.kdx.shell.droid.AndroidUsbDrives.Drive, done: (Boolean) -> Unit) =
+        org.kdx.shell.droid.AndroidUsbDrives.requestPermission(ctx, d.device, done)
+
+    /** BootBox's folder on the phone (logs), like Android/WindSystem. */
+    fun bootSharedDir(): File {
+        val candidates = listOfNotNull(
+            runCatching { File(Environment.getExternalStorageDirectory(), "Android/BootBox") }.getOrNull()?.takeIf { hasStorageAccess() },
+            ctx.getExternalFilesDir(null)?.let { File(it, "BootBox") },
+        )
+        return candidates.firstOrNull { writable(it) } ?: File(ctx.filesDir, "BootBox")
+    }
+
+    /** Opens an ISO / disk image / USB drive for QEMU (see BootSession): a picked document, a file, or a USB drive. */
+    private fun openBootMedia(media: String, writable: Boolean): org.kdx.shell.droid.BlockDevice = when {
+        media.startsWith("usb:") -> {
+            val key = media.removePrefix("usb:")
+            val drive = usbDrives().firstOrNull { it.key == key } ?: throw java.io.IOException("the USB drive isn't plugged in")
+            org.kdx.shell.droid.AndroidUsbDrives.open(ctx, drive.device, writable)
+        }
+        media.startsWith("file:") -> org.kdx.shell.droid.FileChannelDevice.open(File(media.removePrefix("file:")), writable)
+        else -> {
+            val pfd = ctx.contentResolver.openFileDescriptor(android.net.Uri.parse(media), if (writable) "rw" else "r")
+                ?: throw java.io.IOException("the file can't be opened")
+            val reader = java.io.FileInputStream(pfd.fileDescriptor).channel
+            val writer = if (writable) java.io.FileOutputStream(pfd.fileDescriptor).channel else null
+            val size = pfd.statSize.takeIf { it > 0 } ?: runCatching { reader.size() }.getOrDefault(0L)
+            if (size <= 0) { pfd.close(); throw java.io.IOException("the file is empty, or isn't stored on the phone (cloud files must be downloaded first)") }
+            org.kdx.shell.droid.FileChannelDevice(reader, writer, size) { runCatching { pfd.close() } }
+        }
+    }
+
+    /** Opens BootBox's window for machine [id] (its screen), starting the machine. */
+    fun startMachine(m: org.kdx.shell.droid.BootBox.Machine) {
+        val deb = debian ?: run { toast("Turn on the Linux system (DroidSystem 2) in System Settings first"); return }
+        windows.firstOrNull { it.app == KApp.BOOTBOX && it.arg == "vm:${m.id}" }?.let { it.desktop = currentDesktop; focus(it); return }
+        if (!org.kdx.shell.droid.BootBox.isInstalled(deb, m.arch)) {
+            toast("Installing BootBox's virtual PC first…")
+            open(KApp.KONSOLE, if (m.arch == org.kdx.shell.droid.BootBox.ARCH_AARCH64) "bootbox-setup arm" else "bootbox-setup"); return
+        }
+        // a USB drive needs Android's permission (a system dialog) before the machine can use it
+        val usbKey = m.usb?.removePrefix("usb:")
+        if (usbKey != null) {
+            val drive = usbDrives().firstOrNull { it.key == usbKey }
+                ?: run { toast("Plug in ${m.usbLabel ?: "the USB drive"} first (or remove it from the machine)"); return }
+            if (!org.kdx.shell.droid.AndroidUsbDrives.hasPermission(ctx, drive.device)) {
+                requestUsb(drive) { ok -> if (ok) startMachine(m) else toast("BootBox needs access to the USB drive to boot it") }
+                return
+            }
+        }
+        closeMenus()
+        val w = KWindow(nextId++, KApp.BOOTBOX, "vm:${m.id}", currentDesktop, maximized = true)
+        w.title = m.name
+        windows.add(w); activeId = w.id
+        bootErrors.remove(m.id)
+        bootStatus[m.id] = "Starting…"
+        val log = File(bootSharedDir(), "Logs/${m.name.replace(Regex("[^A-Za-z0-9._-]+"), "_")}.log")
+        val s = org.kdx.shell.droid.BootSession(deb, m, ::openBootMedia, log) { st ->
+            // (startMachine removes it once the machine is registered as running, so its window never flickers)
+            if (st != null) viewModelScope.launch(guard) { if (bootStarting.containsKey(m.id)) bootStatus[m.id] = st }
+        }
+        bootStarting[m.id] = s
+        viewModelScope.launch(guard) {
+            runCatching {
+                try { withContext(Dispatchers.IO) { s.start() } } finally { bootStarting.remove(m.id, s) }
+                if (s.stopping || windows.none { it.arg == "vm:${m.id}" }) { withContext(Dispatchers.IO) { runCatching { s.close() } }; return@runCatching }
+                bootSessions[m.id] = s
+                bootStatus.remove(m.id)
+                org.kdx.shell.droid.LinuxAppsService.extra = bootSessions.size
+                org.kdx.shell.droid.LinuxAppsService.update(ctx, appDisplays.size)
+                // watch it: when the system inside shuts down, QEMU ends – close the window
+                while (true) {
+                    delay(1000)
+                    if (bootSessions[m.id] !== s) break
+                    if (!s.alive) {
+                        bootSessions.remove(m.id)
+                        org.kdx.shell.droid.LinuxAppsService.extra = bootSessions.size
+                        org.kdx.shell.droid.LinuxAppsService.update(ctx, appDisplays.size)
+                        withContext(Dispatchers.IO) { runCatching { s.close() } }
+                        val err = org.kdx.shell.droid.BootBox.errorFrom(s.lines.toList())
+                        if (err != null && System.currentTimeMillis() - s.startedAt < 60_000) bootErrors[m.id] = err
+                        else { toast("${m.name} was shut down"); windows.firstOrNull { it.arg == "vm:${m.id}" }?.let { close(it) } }
+                        break
+                    }
+                    s.mediaError?.let { e -> if (bootErrors[m.id] == null) toast("${m.name}: disk error – $e") }
+                }
+            }.onFailure { e ->
+                bootStatus.remove(m.id)
+                if (!s.stopping) bootErrors[m.id] = e.message ?: e.toString()
+            }
+        }
+    }
+
+    /** Pulls the plug on a running machine (or cancels its start) and returns its USB drive to Android. */
+    fun stopMachine(id: String) {
+        val s = bootSessions.remove(id) ?: bootStarting.remove(id)
+        bootStatus.remove(id)
+        org.kdx.shell.droid.LinuxAppsService.extra = bootSessions.size
+        org.kdx.shell.droid.LinuxAppsService.update(ctx, appDisplays.size)
+        if (s != null) viewModelScope.launch(Dispatchers.IO + guard) { runCatching { s.close() } }
+    }
+
+    /** Runs a BootSession control (power button, reset…) off the main thread. */
+    fun bootControl(id: String, action: (org.kdx.shell.droid.BootSession) -> Unit) {
+        val s = bootSessions[id] ?: return
+        viewModelScope.launch(Dispatchers.IO + guard) { runCatching { action(s) }.onFailure { e -> withContext(Dispatchers.Main) { toast("BootBox: ${e.message}") } } }
+    }
+
     // ---- automatic space saving (System Settings → Storage packing) ----
     var autoSave by mutableStateOf(prefs.getBoolean("autoSave", true)); private set
     var autoSaveGb by mutableIntStateOf(prefs.getInt("autoSaveGb", 2)); private set
@@ -1036,6 +1184,7 @@ class KdxState(app: Application) : AndroidViewModel(app) {
         if (app.droidOnly && droid == null) { toast("Enable the Linux system (DroidSystem) in System Settings to use ${app.title}"); return }
         if (app == KApp.PLASMA) { launchPlasma(); return }
         if (app == KApp.WINDSYSTEM) { launchWindSystem(); return }
+        if (app == KApp.BOOTBOX && arg == null) windows.firstOrNull { it.app == app && it.arg == null }?.let { it.desktop = currentDesktop; focus(it); return }
         if (app in setOf(KApp.SETTINGS, KApp.KLIPPER, KApp.SYSMON, KApp.INFOCENTER, KApp.KNOTES, KApp.BAZAAR, KApp.LINUXDISPLAY, KApp.ADBLOCK, KApp.PRIVACY)) {
             windows.firstOrNull { it.app == app }?.let {
                 it.desktop = currentDesktop
@@ -1065,6 +1214,7 @@ class KdxState(app: Application) : AndroidViewModel(app) {
             val ws = windSession; windSession = null; windWindows = emptyList(); windStatus = null
             if (ws != null) viewModelScope.launch(Dispatchers.IO + guard) { runCatching { ws.shutdown() } }
         }
+        if (w.app == KApp.BOOTBOX) w.arg?.takeIf { it.startsWith("vm:") }?.let { stopMachine(it.removePrefix("vm:")) }
         w.dispose()
         // a Linux app / Plasma / WindSystem window owns an X display: stop it even if the window was never drawn
         // (opened on another desktop, minimised…) – it used to keep its display server running and its number taken
@@ -1338,6 +1488,8 @@ class KdxState(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         windows.forEach { it.dispose() }
         appDisplays.values.forEach { runCatching { it.stop() } }
+        bootSessions.values.forEach { s -> Thread { runCatching { s.close() } }.start() }
+        org.kdx.shell.droid.LinuxAppsService.extra = 0
         org.kdx.shell.droid.LinuxAppsService.update(ctx, 0)
         androidAudio.stop(); linuxAudio?.stop()
         linuxDisplay?.stop()

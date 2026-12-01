@@ -60,9 +60,13 @@ class LinuxAppsService : Service() {
         private const val NOTIFICATION_ID = 42
         private const val EXTRA_COUNT = "count"
 
-        /** Starts/updates the service for [count] open Linux apps, or stops it when there are none. */
+        /** Other running Linux programs that need the service too (BootBox's virtual PCs). */
+        @Volatile var extra = 0
+
+        /** Starts/updates the service for [count] open Linux apps (+ [extra]), or stops it when there are none. */
         fun update(ctx: Context, count: Int) {
             val i = Intent(ctx, LinuxAppsService::class.java)
+            @Suppress("NAME_SHADOWING") val count = count + extra
             if (count <= 0) { ctx.stopService(i); return }
             runCatching { ctx.startForegroundService(i.putExtra(EXTRA_COUNT, count)) }
         }

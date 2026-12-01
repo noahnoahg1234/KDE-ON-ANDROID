@@ -17,6 +17,8 @@
     <!-- keep Linux apps running at full speed while they're open (see LinuxAppsService) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- BootBox boots USB drives plugged in with USB-OTG (optional: phones without USB host still install KDX) -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <!-- Dolphin opens .apk files in Android's installer -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- ad blocker restarts after a reboot if it was on -->

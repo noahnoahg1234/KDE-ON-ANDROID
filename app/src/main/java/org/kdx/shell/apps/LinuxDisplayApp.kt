@@ -75,6 +75,18 @@ class DisplaySession : Closeable {
     var fps by mutableIntStateOf(0)
     /** Auto performance mode: this window's resolution factor (1 = full), lowered when it can't reach 60 fps. */
     var autoScale by mutableFloatStateOf(1f)
+    /** Draw the server's pointer picture (BootBox: a virtual PC's mouse pointer) instead of hiding it. */
+    var keepCursor = false
+    var cursorBitmap by mutableStateOf<Bitmap?>(null)
+    var cursorHot by mutableStateOf(0 to 0)
+    /** Where the pointer is (framebuffer pixels), for drawing it. */
+    var pointerAt by mutableStateOf(0 to 0)
+
+    /** Sends a pointer event (and remembers where the pointer is, to draw it). */
+    fun pointer(x: Int, y: Int, buttons: Int) {
+        rfb?.pointer(x, y, buttons)
+        if (keepCursor) pointerAt = x to y
+    }
 
     /** True once the app has shown a window (until then the window says it's starting). */
     var appReady by mutableStateOf(false)
@@ -86,7 +98,11 @@ class DisplaySession : Closeable {
         if (connected) return
         scope.launch {
             status = "Starting…"
-            val client = RfbClient(port = port)
+            val client = RfbClient(port = port, keepCursor = keepCursor)
+            if (keepCursor) client.onCursor = { cur ->
+                val b = Bitmap.createBitmap(cur.argb, cur.width, cur.height, Bitmap.Config.ARGB_8888)
+                scope.launch { cursorBitmap = b; cursorHot = cur.hotX to cur.hotY }
+            }
             val ok = withContext(Dispatchers.IO) {
                 var err: Throwable? = null
                 repeat(60) { runCatching { client.connect(); return@withContext true }.onFailure { err = it }; delay(300) }
@@ -155,27 +171,34 @@ fun LinuxDisplayApp(
     overlay: @Composable BoxScope.() -> Unit = {},
     /** Drawn under the display (a taskbar). */
     bottomBar: @Composable () -> Unit = {},
+    /** Show this VNC server directly instead of an X display (BootBox: QEMU's screen). */
+    vncPort: Int? = null,
+    /** Log button target when [vncPort] is used. */
+    logFile: java.io.File? = null,
+    /** Draw the server's mouse pointer (a virtual PC's) instead of hiding it. */
+    showCursor: Boolean = false,
 ) {
     val c = LocalBreeze.current
-    val appNo = w.arg?.takeIf { it.startsWith("app:") }?.removePrefix("app:")?.toIntOrNull()
-    val disp: LinuxDisplay? = if (appNo != null) state.appDisplay(appNo) else state.linuxDisplay
+    val appNo = if (vncPort != null) null else w.arg?.takeIf { it.startsWith("app:") }?.removePrefix("app:")?.toIntOrNull()
+    val disp: LinuxDisplay? = if (vncPort != null) null else if (appNo != null) state.appDisplay(appNo) else state.linuxDisplay
     val s = remember(w) {
         w.retain("display") {
             DisplaySession().also { ds ->
+                ds.keepCursor = showCursor
                 if (mouseStyleTouch) ds.touchMode = false
                 ds.keyboard = state.linuxKeyboard
                 if (appNo != null) ds.onClose = { state.releaseDisplay(appNo) }
             }
         }
     }
-    if (disp == null) {
+    if (disp == null && vncPort == null) {
         Box(Modifier.fillMaxSize().background(c.window).padding(24.dp), Alignment.Center) {
             Text(if (appNo != null) "This app has stopped." else "Linux apps need DroidSystem 2 (Debian). Turn on the Linux system in System Settings.",
                 color = c.inactiveText)
         }
         return
     }
-    if (!disp.isSetUp) {
+    if (disp != null && !disp.isSetUp) {
         Column(Modifier.fillMaxSize().background(c.window).padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
             Icon(Icons.Filled.DesktopWindows, null, tint = c.accent, modifier = Modifier.size(56.dp))
             Spacer(Modifier.height(12.dp))
@@ -187,11 +210,13 @@ fun LinuxDisplayApp(
         return
     }
     val appName = remember(w) { w.title }
-    LaunchedEffect(disp) {
+    val port = vncPort ?: disp!!.port
+    LaunchedEffect(disp, vncPort) {
+        if (disp == null) { s.connect(port); return@LaunchedEffect }
         if (appNo == null && !disp.isRunning()) withContext(Dispatchers.IO) { state.awaitLinuxCleanup(); runCatching { disp.start(1280, 800) }.onFailure { s.status = it.message ?: "Display failed" } }
         s.connect(disp.port)
     }
-    if (appNo != null && followApp) {
+    if (appNo != null && followApp && disp != null) {
         // The KDX window follows the app: it takes its window title, and closes when the app quits normally.
         // If the app stops right away or with an error, keep the window open and show why.
         LaunchedEffect(disp, s.crash) {
@@ -237,7 +262,7 @@ fun LinuxDisplayApp(
             delay(2000)
             val fps = (((s.rfb?.frames ?: 0L) - f0) / 2).toInt()
             s.fps = fps
-            if (appNo == null || disp.desktop || state.linuxPerformance != org.kdx.shell.core.LinuxPerformance.AUTO) continue
+            if (appNo == null || disp == null || disp.desktop || state.linuxPerformance != org.kdx.shell.core.LinuxPerformance.AUTO) continue
             if (scaler.update(fps)) s.autoScale = scaler.scale
         }
     }
@@ -283,7 +308,7 @@ fun LinuxDisplayApp(
             IconButton({ s.showKeys = !s.showKeys }, Modifier.size(40.dp)) {
                 Icon(Icons.Filled.KeyboardCommandKey, "Special keys", tint = if (s.showKeys) c.accent else c.text)
             }
-            disp.logFile?.let { f ->
+            (logFile ?: disp?.logFile)?.let { f ->
                 IconButton({ state.open(KApp.KATE, f.path) }, Modifier.size(40.dp)) { Icon(Icons.Filled.Article, "App log", tint = c.text) }
             }
             Text(if (s.touchMode) "Tap = click · drag = scroll · hold = right-click · hold+drag = drag · 2 fingers: tap = right-click, pinch = zoom · 3-finger tap = paste"
@@ -321,7 +346,7 @@ fun LinuxDisplayApp(
             val bmp = s.bitmap
             var size by remember { mutableStateOf(IntSize.Zero) }
             // app windows: make the X screen match this window's shape (debounced)
-            if (appNo != null) LaunchedEffect(size, s.connected, s.autoScale, state.linuxPerformance, state.plasmaResolution, desktopSizeKey) {
+            if (appNo != null && disp != null) LaunchedEffect(size, s.connected, s.autoScale, state.linuxPerformance, state.plasmaResolution, desktopSizeKey) {
                 if (!s.connected || size.width == 0) return@LaunchedEffect
                 delay(500)
                 if (disp.desktop) { // a whole desktop: its own resolution setting (phone's resolution = 1:1 pixels)
@@ -337,7 +362,7 @@ fun LinuxDisplayApp(
                 Column(Modifier.align(Alignment.Center).onSizeChanged { size = it }, horizontalAlignment = Alignment.CenterHorizontally) {
                     if (!s.status.startsWith("Can't") && s.status != "Display closed") CircularProgressIndicator()
                     Text(s.status, color = Color.White, modifier = Modifier.padding(12.dp))
-                    if (s.status.startsWith("Can't") || s.status == "Display closed") Button({ s.connect(disp.port) }) { Text("Reconnect") }
+                    if (s.status.startsWith("Can't") || s.status == "Display closed") Button({ s.connect(port) }) { Text("Reconnect") }
                 }
             } else {
                 val fit = if (size.width == 0) 1f else minOf(size.width.toFloat() / bmp.width, size.height.toFloat() / bmp.height)
@@ -350,7 +375,7 @@ fun LinuxDisplayApp(
                     TouchTranslator(
                         slopPx = 8f * density,
                         toFb = { p -> val (o, sc, _) = view.value; ((p.x - o.x) / sc).toInt() to ((p.y - o.y) / sc).toInt() },
-                        out = { x, y, m -> s.rfb?.pointer(x, y, m) },
+                        out = { x, y, m -> s.pointer(x, y, m) },
                         // an X app scrolls roughly this many of its pixels per wheel step: the content then follows the finger
                         scrollStepPx = { 56f * view.value.second },
                         touchMode = { s.touchMode },
@@ -392,6 +417,11 @@ fun LinuxDisplayApp(
                     drawContext.canvas.translate(origin.x, origin.y)
                     drawContext.canvas.scale(scale, scale)
                     drawImage(bmp.asImageBitmap(), filterQuality = if (scale < 1f) FilterQuality.Medium else FilterQuality.Low)
+                    // a virtual PC's pointer (QEMU sends its picture separately)
+                    s.cursorBitmap?.let { cb ->
+                        val (px, py) = s.pointerAt; val (hx, hy) = s.cursorHot
+                        drawImage(cb.asImageBitmap(), topLeft = Offset((px - hx).toFloat(), (py - hy).toFloat()))
+                    }
                     drawContext.canvas.restore()
                     // touch marks: a ring that grows and fades (tap white, right-click orange, middle green, hold blue)
                     val now = s.markClock
@@ -439,16 +469,16 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.touchInp
         val first = ev.changes.firstOrNull() ?: continue
         if (first.type == androidx.compose.ui.input.pointer.PointerType.Mouse) {
             // a real mouse (USB/Bluetooth/DeX): straight through, with hover, all buttons and the wheel
-            val rfb = s.rfb ?: continue
+            s.rfb ?: continue
             val (x, y) = t.mapForMouse(first.position)
             if (ev.type == androidx.compose.ui.input.pointer.PointerEventType.Scroll) {
                 val d = first.scrollDelta
                 val btn = when { d.y > 0 -> 16; d.y < 0 -> 8; d.x > 0 -> 64; d.x < 0 -> 32; else -> 0 }
-                if (btn != 0) { rfb.pointer(x, y, mouseButtons or btn); rfb.pointer(x, y, mouseButtons) }
+                if (btn != 0) { s.pointer(x, y, mouseButtons or btn); s.pointer(x, y, mouseButtons) }
             } else {
                 val b = ev.buttons
                 mouseButtons = (if (b.isPrimaryPressed) 1 else 0) or (if (b.isTertiaryPressed) 2 else 0) or (if (b.isSecondaryPressed) 4 else 0)
-                rfb.pointer(x, y, mouseButtons)
+                s.pointer(x, y, mouseButtons)
                 if (ev.type == androidx.compose.ui.input.pointer.PointerEventType.Press) s.tapCount++
             }
             ev.changes.forEach { it.consume() }

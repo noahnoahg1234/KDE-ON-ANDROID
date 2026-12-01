@@ -53,6 +53,7 @@ fun AppContent(state: KdxState, w: KWindow) {
         KApp.PRIVACY -> PrivacyVpnApp(state)
         KApp.PLASMA -> {} // opens as a full-screen Linux display (KdxState.launchPlasma)
         KApp.WINDSYSTEM -> WindSystemApp(state, w)
+        KApp.BOOTBOX -> BootBoxApp(state, w)
     }
 }
 

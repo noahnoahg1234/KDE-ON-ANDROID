@@ -265,6 +265,7 @@ class DebianSystem(
             |""".trimMargin())
         tool("bazaar-setup", KdePlasma.bazaarSetupScript())
         tool("windsystem-setup", WindSystem.setupScript())
+        tool("bootbox-setup", BootBox.setupScript())
         tool("droidsystem-pack", StoragePacker.toolScript())
         File(root, WindSystem.OPENBOX_RC).apply { parentFile?.mkdirs() }.writeText(WindSystem.OPENBOX_XML)
         tool("display-setup", """#!/bin/sh
@@ -339,7 +340,7 @@ class DebianSystem(
 
     companion object {
         /** Bump when applyDroidLayer changes. 2: app-window Openbox config, xdotool/dbus in display-setup. */
-        const val LAYER_VERSION = 11 // 11: installers retry (phone networks drop), Plasma X11 session on Ubuntu; 10: droidsystem-pack; 3: bwrap stand-in, 4: sound, 5: plasma-setup, 6: dpkg excludes, 7: bazaar-setup, 8: windsystem
+        const val LAYER_VERSION = 12 // 12: bootbox-setup; 11: installers retry (phone networks drop), Plasma X11 session on Ubuntu; 10: droidsystem-pack; 3: bwrap stand-in, 4: sound, 5: plasma-setup, 6: dpkg excludes, 7: bazaar-setup, 8: windsystem
 
         val DPKG_CONFIG = """force-unsafe-io
             |path-exclude=/usr/share/locale/*
