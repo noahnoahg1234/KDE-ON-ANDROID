@@ -25,6 +25,7 @@ Install it, then set KDX as your home app (see [Install](#install)). All version
 - **Boot any ISO or disk image** picked with Android's file picker, in a virtual PC (QEMU inside DroidSystem).
 - **Boot real USB drives** plugged in with USB-OTG: KDX reads them itself, read-only unless you allow changes.
 - Saved machines with a virtual hard disk to install onto, BIOS/UEFI, PC / older PC / ARM64, power and CD controls.
+- **Full phone mode:** full screen in landscape with half of the phone's memory and processors.
 - Details: [BootBox](#bootbox-boot-isos-and-usb-drives).
 
 ### Plasma shell
@@ -359,6 +360,12 @@ DroidSystem 2, shown in KDX's own VNC view. No root needed.
   later from *Hard disk*.
 - **Machines:** each keeps its media and settings: memory, processors, PC / older PC (DOS, Windows 98/XP) / ARM64,
   BIOS or UEFI, graphics (standard, VirtIO, Cirrus), internet (shared from the phone), boot order.
+- **Full phone mode** (a switch in the machine's settings): the machine fills the whole screen in landscape, without
+  Android's status and navigation bars (swipe from the edge to see them), keeps the screen on, and gets **half of the
+  phone's memory and processors**. Its graphics card offers a resolution with the phone's shape (up to 1920 wide), so
+  the booted system fills the screen edge to edge. The controls hide behind a small button in the corner; the K
+  handle goes back to KDX. (It still runs in the virtual PC: an app can't boot a drive on the phone's own hardware,
+  which would mean replacing Android.)
 - **Controls:** power button (the system shuts down cleanly), Ctrl+Alt+Del, reset, pause, change/eject CD, turn off.
   Touch works as an absolute mouse (tap = click, hold = right-click, drag = drag) and the guest's mouse pointer is
   drawn; a real mouse and keyboard work too. Logs are in *Android/BootBox/Logs*.

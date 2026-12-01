@@ -177,6 +177,10 @@ fun LinuxDisplayApp(
     logFile: java.io.File? = null,
     /** Draw the server's mouse pointer (a virtual PC's) instead of hiding it. */
     showCursor: Boolean = false,
+    /** The toolbar (keyboard, touch mode, keys…); BootBox's full phone mode hides it until asked for. */
+    showToolbar: Boolean = true,
+    /** Whether the on-screen keyboard starts up (default: the Linux keyboard setting). */
+    startKeyboard: Boolean? = null,
 ) {
     val c = LocalBreeze.current
     val appNo = if (vncPort != null) null else w.arg?.takeIf { it.startsWith("app:") }?.removePrefix("app:")?.toIntOrNull()
@@ -186,7 +190,7 @@ fun LinuxDisplayApp(
             DisplaySession().also { ds ->
                 ds.keepCursor = showCursor
                 if (mouseStyleTouch) ds.touchMode = false
-                ds.keyboard = state.linuxKeyboard
+                ds.keyboard = startKeyboard ?: state.linuxKeyboard
                 if (appNo != null) ds.onClose = { state.releaseDisplay(appNo) }
             }
         }
@@ -295,7 +299,7 @@ fun LinuxDisplayApp(
 
     Column(Modifier.fillMaxSize().background(Color.Black)) {
         // toolbar
-        Row(Modifier.fillMaxWidth().background(c.header).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (showToolbar) Row(Modifier.fillMaxWidth().background(c.header).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({
                 s.keyboard = !s.keyboard
                 if (s.keyboard) { runCatching { focus.requestFocus() }; ime?.show() } else ime?.hide()
@@ -321,7 +325,7 @@ fun LinuxDisplayApp(
                 Modifier.padding(horizontal = 6.dp), color = if (s.fps >= 55 || s.fps < 12) c.inactiveText else c.neutral, fontSize = 11.sp,
             )
         }
-        if (s.showKeys) LazyRow(Modifier.fillMaxWidth().background(c.header), horizontalArrangement = Arrangement.spacedBy(2.dp),
+        if (s.showKeys && showToolbar) LazyRow(Modifier.fillMaxWidth().background(c.header), horizontalArrangement = Arrangement.spacedBy(2.dp),
             contentPadding = PaddingValues(horizontal = 4.dp)) {
             val keys = listOf("Esc" to RfbClient.KEY_ESCAPE, "Tab" to RfbClient.KEY_TAB, "←" to RfbClient.KEY_LEFT, "↑" to RfbClient.KEY_UP,
                 "↓" to RfbClient.KEY_DOWN, "→" to RfbClient.KEY_RIGHT, "Enter" to RfbClient.KEY_RETURN, "⌫" to RfbClient.KEY_BACKSPACE,

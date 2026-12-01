@@ -478,7 +478,7 @@ private fun RealKdeSection(state: KdxState) {
     val c = LocalBreeze.current
     val deb = state.debian
     val plasmaReady = deb != null && org.kdx.shell.droid.KdePlasma.isInstalled(deb) && deb.hasCommand("usr/bin/Xvnc")
-    val running = state.windows.any { it.fullscreen }
+    val running = state.windows.any { it.fullscreen && it.app != org.kdx.shell.core.KApp.BOOTBOX }
     Section("Real KDE Plasma", Icons.Filled.Dashboard) {
         Text(
             "Runs the real KDE Plasma 6 desktop from Debian (KWin, Plasma panel, Kickoff, Dolphin, Konsole, Kate, " +

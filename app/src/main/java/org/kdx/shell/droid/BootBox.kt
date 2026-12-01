@@ -69,6 +69,11 @@ object BootBox {
         val network: Boolean = true,
         /** "std" (works everywhere), "virtio" (modern Linux, resizable), "cirrus" (very old systems). */
         val graphics: String = "std",
+        /**
+         * Full phone mode: the machine fills the whole screen (landscape, no Android bars, a screen resolution with the
+         * phone's shape) and gets half of the phone's memory and processors instead of [ramMb] and [cpus].
+         */
+        val fullPhone: Boolean = false,
     ) {
         val diskPath get() = "$VM_DIR/$id/disk.qcow2"
         val varsPath get() = "$VM_DIR/$id/uefi-vars.fd"
@@ -77,7 +82,7 @@ object BootBox {
         fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("arch", arch).put("ram", ramMb).put("cpus", cpus)
             .put("uefi", uefi).put("legacy", legacyPc).put("cdrom", cdrom ?: "").put("cdromLabel", cdromLabel ?: "")
             .put("usb", usb ?: "").put("usbLabel", usbLabel ?: "").put("usbKeep", usbKeepChanges).put("diskGb", diskGb)
-            .put("boot", boot).put("net", network).put("gfx", graphics)
+            .put("boot", boot).put("net", network).put("gfx", graphics).put("full", fullPhone)
 
         companion object {
             fun fromJson(o: JSONObject) = Machine(
@@ -86,7 +91,7 @@ object BootBox {
                 cdrom = o.optString("cdrom").ifEmpty { null }, cdromLabel = o.optString("cdromLabel").ifEmpty { null },
                 usb = o.optString("usb").ifEmpty { null }, usbLabel = o.optString("usbLabel").ifEmpty { null },
                 usbKeepChanges = o.optBoolean("usbKeep"), diskGb = o.optInt("diskGb"), boot = o.optString("boot", BOOT_CD),
-                network = o.optBoolean("net", true), graphics = o.optString("gfx", "std"),
+                network = o.optBoolean("net", true), graphics = o.optString("gfx", "std"), fullPhone = o.optBoolean("full"),
             )
         }
     }
@@ -119,7 +124,11 @@ object BootBox {
     private fun esc(v: String) = v.replace(",", ",,") // QEMU's option syntax: a comma inside a value is doubled
 
     /** QEMU's command line for [m]: display on VNC display [vncDisplay] (port 5900 + n), monitor on [monitorPort]. */
-    fun command(m: Machine, d: Drives, vncDisplay: Int, monitorPort: Int, firmware: Firmware?, tbSizeMb: Int = 256): List<String> {
+    fun command(
+        m: Machine, d: Drives, vncDisplay: Int, monitorPort: Int, firmware: Firmware?, tbSizeMb: Int = 256,
+        /** Full phone mode: the screen resolution the guest should use (its graphics card offers it first). */
+        screen: Pair<Int, Int>? = null,
+    ): List<String> {
         val arm = m.arch == ARCH_AARCH64
         val a = mutableListOf(qemuBinary(m.arch), "-name", esc(m.name))
         if (arm) a += listOf("-machine", "virt", "-cpu", "max")
@@ -133,8 +142,12 @@ object BootBox {
         a += listOf("-display", "none", "-vnc", "127.0.0.1:$vncDisplay")
         a += listOf("-monitor", "tcp:127.0.0.1:$monitorPort,server=on,wait=off")
         if (!arm) a += listOf("-rtc", "base=localtime")
-        // graphics
-        if (arm) a += listOf("-device", "virtio-gpu-pci")
+        // graphics (in full phone mode the card offers the phone-shaped resolution first, through its EDID)
+        val res = screen?.let { (w, h) -> ",xres=$w,yres=$h" } ?: ""
+        if (arm) a += listOf("-device", "virtio-gpu-pci$res")
+        else if (screen != null && m.graphics != "cirrus") {
+            a += listOf("-vga", "none", "-device", if (m.graphics == "virtio") "virtio-vga$res" else "VGA,vgamem_mb=64,edid=on$res")
+        }
         else a += listOf("-vga", when (m.graphics) { "virtio" -> "virtio"; "cirrus" -> "cirrus"; else -> "std" })
         // touch = absolute pointer (USB tablet): the guest's pointer goes exactly where the finger is
         if (m.legacyPc) a += listOf("-usb", "-device", "usb-tablet")
@@ -184,6 +197,24 @@ echo "BootBox is ready. Open BootBox from the app menu to boot an ISO or a USB d
      */
     fun errorFrom(log: List<String>): String? = log.lastOrNull { it.contains("qemu-system-") && it.contains(": ") }
         ?.substringAfter(": ")?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** Full phone mode's memory: half of the phone's RAM, in 256 MB steps (at least 512 MB). */
+    fun halfRam(totalMb: Long): Int = ((totalMb / 2).coerceIn(512, 32768) / 256 * 256).toInt()
+
+    /** Full phone mode's processors: half of the phone's cores (QEMU runs one thread per virtual processor). */
+    fun halfCpus(cores: Int): Int = (cores / 2).coerceIn(1, 8)
+
+    /**
+     * Full phone mode's screen: the phone's shape in landscape, at most 1920 pixels wide (every pixel is drawn by the
+     * emulated graphics card and sent to the screen, so the phone's full resolution would only make it slower).
+     */
+    fun screenFor(wPx: Int, hPx: Int): Pair<Int, Int> {
+        val long = maxOf(wPx, hPx).coerceAtLeast(1); val short = minOf(wPx, hPx).coerceAtLeast(1)
+        val f = minOf(1f, 1920f / long)
+        val w = ((long * f).toInt() / 8 * 8).coerceAtLeast(640)
+        val h = ((short * f).toInt() / 2 * 2).coerceAtLeast(400)
+        return w to h
+    }
 
     /** Default memory for a phone with [totalMb] of RAM: about a third, between 512 MB and 4 GB, in 256 MB steps. */
     fun defaultRam(totalMb: Long): Int = ((totalMb / 3).coerceIn(512, 4096) / 256 * 256).toInt()

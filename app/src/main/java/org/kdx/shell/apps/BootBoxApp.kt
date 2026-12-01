@@ -154,10 +154,14 @@ private fun BigAction(modifier: Modifier, icon: ImageVector, title: String, sub:
     }
 }
 
+private fun ramText(mb: Int) = if (mb >= 1024 && mb % 1024 == 0) "${mb / 1024} GB" else if (mb >= 1024) "%.1f GB".format(mb / 1024f) else "$mb MB"
+
 private fun summary(m: Machine): String = buildList {
     add(if (m.arch == BootBox.ARCH_AARCH64) "ARM64" else if (m.legacyPc) "Older PC" else "PC")
-    add(if (m.ramMb >= 1024 && m.ramMb % 1024 == 0) "${m.ramMb / 1024} GB" else "${m.ramMb} MB")
-    add("${m.cpus} CPU" + if (m.cpus > 1) "s" else "")
+    if (m.fullPhone) add("Full phone mode") else {
+        add(ramText(m.ramMb))
+        add("${m.cpus} CPU" + if (m.cpus > 1) "s" else "")
+    }
     if (m.usesUefi) add("UEFI")
     m.cdromLabel?.let { add("💿 $it") }
     m.usbLabel?.let { add("USB: $it") }
@@ -238,6 +242,8 @@ private fun MachineEditor(state: KdxState, initial: Machine, onDone: () -> Unit)
     }
     val maxRam = remember { (state.totalRamMb() * 3 / 4).coerceIn(1024, 16384).toInt() }
     val maxCpus = remember { Runtime.getRuntime().availableProcessors().coerceIn(1, 8) }
+    val halfRam = remember { BootBox.halfRam(state.totalRamMb()) }
+    val halfCpus = remember { BootBox.halfCpus(Runtime.getRuntime().availableProcessors()) }
 
     Column(Modifier.fillMaxSize().background(c.window)) {
         Row(Modifier.fillMaxWidth().background(c.header).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -280,11 +286,17 @@ private fun MachineEditor(state: KdxState, initial: Machine, onDone: () -> Unit)
             }
 
             Section("Hardware") {
-                Text("Memory: ${if (m.ramMb % 1024 == 0) "${m.ramMb / 1024} GB" else "${m.ramMb} MB"}", color = c.text, fontSize = 13.sp)
-                Slider(m.ramMb.toFloat(), { m = m.copy(ramMb = (it / 256).toInt() * 256) }, valueRange = 512f..maxRam.toFloat())
-                Text("Processors: ${m.cpus}", color = c.text, fontSize = 13.sp)
-                if (maxCpus > 1) Slider(m.cpus.toFloat(), { m = m.copy(cpus = it.toInt().coerceIn(1, maxCpus)) },
-                    valueRange = 1f..maxCpus.toFloat(), steps = (maxCpus - 2).coerceAtLeast(0))
+                Toggle("Full phone mode",
+                    "Fills the whole screen in landscape (no Android bars, a screen with the phone's shape) and gets half of this " +
+                        "phone: ${ramText(halfRam)} of memory and $halfCpus processor" + (if (halfCpus > 1) "s" else "") + ".",
+                    m.fullPhone) { m = m.copy(fullPhone = it) }
+                if (!m.fullPhone) {
+                    Text("Memory: ${ramText(m.ramMb)}", color = c.text, fontSize = 13.sp)
+                    Slider(m.ramMb.toFloat(), { m = m.copy(ramMb = (it / 256).toInt() * 256) }, valueRange = 512f..maxRam.toFloat())
+                    Text("Processors: ${m.cpus}", color = c.text, fontSize = 13.sp)
+                    if (maxCpus > 1) Slider(m.cpus.toFloat(), { m = m.copy(cpus = it.toInt().coerceIn(1, maxCpus)) },
+                        valueRange = 1f..maxCpus.toFloat(), steps = (maxCpus - 2).coerceAtLeast(0))
+                }
                 Text("Type", color = c.text, fontSize = 13.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(m.arch == BootBox.ARCH_X86_64 && !m.legacyPc, { m = m.copy(arch = BootBox.ARCH_X86_64, legacyPc = false) }, label = { Text("PC (64-bit)") })
@@ -366,6 +378,10 @@ private fun MachineScreen(state: KdxState, w: KWindow, id: String) {
     val error = state.bootErrors[id]
     val status = state.bootStatus[id]
     var paused by remember { mutableStateOf(false) }
+    val full = m?.fullPhone == true
+    FullPhoneScreen(full && state.activeId == w.id && !w.minimized)
+    // full phone mode: the controls stay out of the way until the small button shows them
+    var controls by remember { mutableStateOf(!full) }
     val changeCd = rememberImagePicker { uri, name ->
         state.bootControl(id) { it.changeCd(uri) }
         m?.let { state.saveBootMachine(it.copy(cdrom = uri, cdromLabel = name)) }
@@ -414,8 +430,17 @@ private fun MachineScreen(state: KdxState, w: KWindow, id: String) {
         }
     }
     LinuxDisplayApp(state, w, followApp = false, mouseStyleTouch = true, vncPort = session.vncPort, logFile = session.logFile, showCursor = true,
+        showToolbar = controls, startKeyboard = if (full) false else null,
+        overlay = {
+            if (full) Box(
+                Modifier.align(Alignment.TopStart).padding(6.dp).size(34.dp)
+                    .background(Color.Black.copy(alpha = 0.4f), androidx.compose.foundation.shape.CircleShape)
+                    .clickable { controls = !controls },
+                contentAlignment = Alignment.Center,
+            ) { Icon(if (controls) Icons.Filled.FullscreenExit else Icons.Filled.Tune, if (controls) "Hide controls" else "Controls", tint = Color.White.copy(alpha = 0.85f)) }
+        },
         bottomBar = {
-            Row(Modifier.fillMaxWidth().background(c.header).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+            if (controls) Row(Modifier.fillMaxWidth().background(c.header).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 ControlButton(Icons.Filled.PowerSettingsNew, "Power button") { state.bootControl(id) { it.powerButton() } }
                 ControlButton(Icons.Filled.Keyboard, "Ctrl+Alt+Del") { state.bootControl(id) { it.ctrlAltDel() } }
@@ -429,6 +454,37 @@ private fun MachineScreen(state: KdxState, w: KWindow, id: String) {
                 if (usbInfo.isNotEmpty()) Text(usbInfo, color = c.inactiveText, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 8.dp))
             }
         })
+}
+
+private fun android.content.Context.activity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.activity()
+    else -> null
+}
+
+/**
+ * Full phone mode while the machine is in front: landscape, Android's status and navigation bars hidden (a swipe from
+ * the edge shows them for a moment), and the screen kept on. Everything is put back when it isn't in front any more.
+ */
+@Composable
+private fun FullPhoneScreen(on: Boolean) {
+    val ctx = LocalContext.current
+    val view = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(on) {
+        val act = ctx.activity()
+        if (!on || act == null) return@DisposableEffect onDispose {}
+        val bars = androidx.core.view.WindowCompat.getInsetsController(act.window, view)
+        bars.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        val orientation = act.requestedOrientation
+        act.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        view.keepScreenOn = true
+        onDispose {
+            bars.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            act.requestedOrientation = orientation
+            view.keepScreenOn = false
+        }
+    }
 }
 
 @Composable

@@ -245,6 +245,35 @@ class BootBoxTest {
         assertTrue(BootBox.setupScript().contains("apt_install qemu-system-x86"))
     }
 
+    @Test fun fullPhoneMode() {
+        // half of the phone: memory in 256 MB steps, processors (one QEMU thread each)
+        assertEquals(4096, BootBox.halfRam(8192))
+        assertEquals(2816, BootBox.halfRam(5800))
+        assertEquals(512, BootBox.halfRam(700))
+        assertEquals(4, BootBox.halfCpus(8))
+        assertEquals(1, BootBox.halfCpus(1))
+        assertEquals(8, BootBox.halfCpus(24))
+        // the phone's shape in landscape (held either way), at most 1920 wide
+        assertEquals(1920 to 864, BootBox.screenFor(1080, 2400))
+        assertEquals(1920 to 864, BootBox.screenFor(2400, 1080))
+        assertEquals(1600 to 720, BootBox.screenFor(720, 1600))
+        assertEquals(1920 to 886, BootBox.screenFor(1440, 3120))
+        // saved with the machine
+        val m = BootBox.Machine("f", "Full", fullPhone = true)
+        assertEquals(m, BootBox.loadAll(BootBox.saveAll(listOf(m))).single())
+        assertFalse(BootBox.Machine.fromJson(org.json.JSONObject("{\"id\":\"o\"}")).fullPhone) // older saved machines
+        // the graphics card offers the phone-shaped resolution
+        val pc = BootBox.command(m, BootBox.Drives(), 91, 6100, null, screen = 1920 to 864)
+        assertTrue(pc.contains("VGA,vgamem_mb=64,edid=on,xres=1920,yres=864"))
+        assertEquals("none", pc[pc.indexOf("-vga") + 1])
+        val virtio = BootBox.command(m.copy(graphics = "virtio"), BootBox.Drives(), 91, 6100, null, screen = 1920 to 864)
+        assertTrue(virtio.contains("virtio-vga,xres=1920,yres=864"))
+        val arm = BootBox.command(m.copy(arch = BootBox.ARCH_AARCH64), BootBox.Drives(), 91, 6100, null, screen = 1600 to 720)
+        assertTrue(arm.contains("virtio-gpu-pci,xres=1600,yres=720"))
+        // without it: unchanged
+        assertEquals("std", BootBox.command(m, BootBox.Drives(), 91, 6100, null)[BootBox.command(m, BootBox.Drives(), 91, 6100, null).indexOf("-vga") + 1])
+    }
+
     private fun has(cmd: String) = System.getenv("PATH").orEmpty().split(':').any { File(it, cmd).canExecute() }
 
     /**
@@ -261,7 +290,8 @@ class BootBoxTest {
         val m = BootBox.Machine("t", "Test", ramMb = 256, cpus = 1, usb = "usb:x", boot = BootBox.BOOT_USB)
         val free = { r: IntRange -> r.first { p -> runCatching { java.net.ServerSocket(p).close(); true }.getOrDefault(false) } }
         val vnc = free(5990..6089); val mon = free(6090..6189)
-        val p = ProcessBuilder(BootBox.command(m, BootBox.Drives(usb = usb.url), vnc - 5900, mon, null)).redirectErrorStream(true).start()
+        // with full phone mode's graphics card (a phone-shaped resolution): QEMU must accept it and still boot
+        val p = ProcessBuilder(BootBox.command(m, BootBox.Drives(usb = usb.url), vnc - 5900, mon, null, screen = 1920 to 864)).redirectErrorStream(true).start()
         val log = StringBuffer()
         Thread { runCatching { p.inputStream.bufferedReader().forEachLine { log.appendLine(it) } } }.apply { isDaemon = true; start() }
         try {

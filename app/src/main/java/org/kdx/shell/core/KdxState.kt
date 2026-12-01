@@ -534,7 +534,7 @@ class KdxState(app: Application) : AndroidViewModel(app) {
     fun changeRealKde(on: Boolean) {
         realKde = on; prefs.edit().putBoolean("realKde", on).apply()
         if (on) { plasmaSetupOpened = false; droidRequested = false; runRealKde() }
-        else { realKdeJob?.cancel(); realKdeStep = null; windows.filter { it.fullscreen }.forEach { close(it) } }
+        else { realKdeJob?.cancel(); realKdeStep = null; windows.filter { it.fullscreen && it.app != KApp.BOOTBOX }.forEach { close(it) } }
     }
 
     /** Runs the KDE Plasma installer in Konsole again (e.g. after a failed download). */
@@ -543,8 +543,8 @@ class KdxState(app: Application) : AndroidViewModel(app) {
     fun changePlasmaResolution(r: PlasmaResolution) {
         plasmaResolution = r; prefs.edit().putInt("plasmaRes", r.ordinal).apply()
         // the scale factor is chosen when the session starts, so restart a running one
-        if (windows.any { it.fullscreen }) {
-            windows.filter { it.fullscreen }.forEach { close(it) }
+        if (windows.any { it.fullscreen && it.app != KApp.BOOTBOX }) {
+            windows.filter { it.fullscreen && it.app != KApp.BOOTBOX }.forEach { close(it) }
             viewModelScope.launch(guard) { delay(1500); launchPlasma() }
         }
     }
@@ -576,7 +576,7 @@ class KdxState(app: Application) : AndroidViewModel(app) {
                         realKdeStep = null
                         // a problem starting Plasma must never crash KDX: as the home screen, Android would restart it,
                         // it would start Plasma again… (the screen blinking black)
-                        if (windows.none { it.fullscreen }) runCatching { launchPlasma() }.onFailure {
+                        if (windows.none { it.fullscreen && it.app != KApp.BOOTBOX }) runCatching { launchPlasma() }.onFailure {
                             StartGuard.log(ctx, "Starting KDE Plasma failed: $it")
                             realKdeStep = "Couldn't start KDE Plasma: ${it.message ?: it}. Try again below."
                         }
@@ -892,11 +892,19 @@ class KdxState(app: Application) : AndroidViewModel(app) {
         closeMenus()
         val w = KWindow(nextId++, KApp.BOOTBOX, "vm:${m.id}", currentDesktop, maximized = true)
         w.title = m.name
+        // full phone mode: the whole screen, half of the phone's memory and processors, a phone-shaped screen
+        val (run, screen) = if (m.fullPhone) {
+            val dm = ctx.resources.displayMetrics
+            w.fullscreen = true
+            m.copy(ramMb = org.kdx.shell.droid.BootBox.halfRam(totalRamMb()),
+                cpus = org.kdx.shell.droid.BootBox.halfCpus(Runtime.getRuntime().availableProcessors())) to
+                org.kdx.shell.droid.BootBox.screenFor(dm.widthPixels, dm.heightPixels)
+        } else m to null
         windows.add(w); activeId = w.id
         bootErrors.remove(m.id)
         bootStatus[m.id] = "Starting…"
         val log = File(bootSharedDir(), "Logs/${m.name.replace(Regex("[^A-Za-z0-9._-]+"), "_")}.log")
-        val s = org.kdx.shell.droid.BootSession(deb, m, ::openBootMedia, log) { st ->
+        val s = org.kdx.shell.droid.BootSession(deb, run, ::openBootMedia, log, screen) { st ->
             // (startMachine removes it once the machine is registered as running, so its window never flickers)
             if (st != null) viewModelScope.launch(guard) { if (bootStarting.containsKey(m.id)) bootStatus[m.id] = st }
         }

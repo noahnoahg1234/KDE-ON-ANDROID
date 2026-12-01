@@ -17,6 +17,8 @@ class BootSession(
     /** Opens a media string (content://…, file:…, usb:…) as a disk; KDX does this with Android's APIs. */
     private val openMedia: (media: String, writable: Boolean) -> BlockDevice,
     val logFile: File,
+    /** Full phone mode: the phone-shaped screen resolution (see BootBox.screenFor). */
+    private val screen: Pair<Int, Int>? = null,
     private val status: (String?) -> Unit = {},
 ) {
     @Volatile var process: Process? = null; private set
@@ -82,7 +84,7 @@ class BootSession(
         val drives = BootBox.Drives(cdrom = cd?.url, usb = usb?.url, usbSnapshot = usb == null || usb.device.readOnly, disk = disk)
         vncPort = freePort(5990..6089) ?: throw IOException("no free display port")
         monitorPort = freePort(6090..6189) ?: throw IOException("no free monitor port")
-        val cmd = BootBox.command(m, drives, vncPort - 5900, monitorPort, firmware)
+        val cmd = BootBox.command(m, drives, vncPort - 5900, monitorPort, firmware, screen = screen)
         log("$ " + cmd.joinToString(" "))
         status("Starting the virtual PC…")
         val p = sys.command(cmd, "/root").start()
