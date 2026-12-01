@@ -1,15 +1,22 @@
 name: Build KDX
 
+# Push builds also show as the PR's checks, so pull requests don't need a second run of their own
+# (pull_request stays for PRs from forks, whose pushes don't run here).
 on:
   push:
   pull_request:
   workflow_dispatch:
 
+# A newer push to the same branch cancels the older, still-running build
+concurrency:
+  group: build-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build:
+  # Tests and APKs build side by side (each takes about 3 minutes)
+  test:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
-    permissions:
-      contents: write # publishing the download (Releases)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -33,6 +40,22 @@ jobs:
           ls -l "$d"
       - name: Unit + UI tests
         run: ./gradlew testDebugUnitTest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: app/build/screenshots
+
+  apk:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
       - name: Build APKs
         run: ./gradlew assembleDebug assembleRelease
       - uses: actions/upload-artifact@v4
@@ -41,18 +64,25 @@ jobs:
           path: |
             app/build/outputs/apk/release/app-release.apk
             app/build/outputs/apk/debug/app-debug.apk
-      - uses: actions/upload-artifact@v4
-        if: always()
+
+  # The README's download link (releases/latest/download/KDX.apk) always gets the newest default-branch build,
+  # once its tests have passed
+  publish:
+    needs: [test, apk]
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
         with:
-          name: screenshots
-          path: app/build/screenshots
-      # The README's download link (releases/latest/download/KDX.apk) always gets the newest default-branch build
+          name: KDX-apk
       - name: Publish the download
-        if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          cp app/build/outputs/apk/release/app-release.apk KDX.apk
+          cp release/app-release.apk KDX.apk
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest KDX.apk --target "$GITHUB_SHA" --latest \
             --title "KDX – latest build" \
