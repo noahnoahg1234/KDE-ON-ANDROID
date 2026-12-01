@@ -8,6 +8,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # publishing the download (Releases)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -30,3 +32,14 @@ jobs:
         with:
           name: screenshots
           path: app/build/screenshots
+      # The README's download link (releases/latest/download/KDX.apk) always gets the newest default-branch build
+      - name: Publish the download
+        if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk KDX.apk
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest KDX.apk --target "$GITHUB_SHA" --latest \
+            --title "KDX – latest build" \
+            --notes "Newest build of KDX from ${GITHUB_SHA::7}. Download KDX.apk below and install it."
