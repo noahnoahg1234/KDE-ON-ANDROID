@@ -356,6 +356,36 @@ class KdxState(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Written while the Linux system installs (stage + last log lines). If KDX is ended in the middle (Android ending it,
+     * a crash in native code), it's still there the next time KDX opens, which then says where it stopped and why.
+     */
+    private val installMarker get() = File(ctx.filesDir, "linux-install-progress.txt")
+    private val installTail = java.util.concurrent.ConcurrentLinkedDeque<String>()
+    @Volatile private var installStage = ""
+    @Volatile private var installMarkerAt = 0L
+
+    private fun saveInstallMarker(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - installMarkerAt < 1000) return
+        installMarkerAt = now
+        runCatching { installMarker.writeText("${linuxBase.label}\n$installStage\n" + installTail.joinToString("\n")) }
+    }
+
+    /** An install that was cut off when KDX last ran: shown as the setup error, with Android's reason. */
+    private fun checkInterruptedInstall() {
+        val f = installMarker
+        if (!f.isFile || debianProgress != null) return
+        val lines = runCatching { f.readLines() }.getOrDefault(emptyList())
+        f.delete()
+        val why = org.kdx.shell.core.StartGuard.recentExitReasons(ctx).firstOrNull()?.substringAfter(": ")
+        val stage = lines.getOrNull(1)?.takeIf { it.isNotBlank() } ?: "the start"
+        debianError = "the install of the ${lines.firstOrNull() ?: "Linux"} base stopped at \"$stage\" because KDX was closed" +
+            (why?.let { " – $it" } ?: "") + ". Keep KDX open while it installs, then tap Retry: it continues where it stopped."
+        debianLog.clear(); debianLog.addAll(lines.drop(2).takeLast(20))
+        org.kdx.shell.core.StartGuard.log(ctx, "Linux install was interrupted at \"$stage\"" + (why?.let { ": $it" } ?: ""))
+    }
+
     fun installDebian() {
         if (debianProgress != null) return
         val sys = debianFor(droid)
@@ -363,16 +393,31 @@ class KdxState(app: Application) : AndroidViewModel(app) {
         debianError = null
         debianLog.clear()
         debianProgress = 0f to "Starting"
+        installTail.clear(); installStage = "Starting"; saveInstallMarker(force = true)
+        // a foreground service while it installs (several minutes): Android doesn't end KDX in the background
+        org.kdx.shell.droid.LinuxAppsService.installing = true
+        org.kdx.shell.droid.LinuxAppsService.update(ctx, appDisplays.size)
         viewModelScope.launch(guard) {
             val r = withContext(Dispatchers.IO) {
                 runCatching {
                     sys.bootstrap(
                         org.kdx.shell.droid.DebianRepo(mirror = base.mirror(sys.arch), suite = base.suite, arch = sys.arch), File(ctx.cacheDir, "debian"),
-                        progress = { p, m -> viewModelScope.launch(guard) { debianProgress = p to m } },
-                        log = { line -> viewModelScope.launch(guard) { debianLog += line; while (debianLog.size > 300) debianLog.removeAt(0) } },
+                        progress = { p, m ->
+                            val stage = m.substringBefore(" (")
+                            if (stage != installStage) { installStage = stage; saveInstallMarker(force = true) }
+                            viewModelScope.launch(guard) { debianProgress = p to m }
+                        },
+                        log = { line ->
+                            installTail.addLast(line); while (installTail.size > 40) installTail.pollFirst()
+                            saveInstallMarker()
+                            viewModelScope.launch(guard) { debianLog += line; while (debianLog.size > 300) debianLog.removeAt(0) }
+                        },
                     )
                 }
             }
+            installMarker.delete()
+            org.kdx.shell.droid.LinuxAppsService.installing = false
+            org.kdx.shell.droid.LinuxAppsService.update(ctx, appDisplays.size)
             debianProgress = null
             r.onSuccess { attachDebian(sys); refreshLinuxApps(); toast("DroidSystem 2 (${base.fullName}) is ready") }
                 .onFailure { debianError = it.message ?: it.toString() }
@@ -1145,6 +1190,7 @@ class KdxState(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(guard) { while (true) { delay(2500); runCatching { checkOpenAndroidApps() } } }
         // safe mode: not even the Linux system (it comes back with "Resume")
         if (!safeMode) reloadDroid()
+        checkInterruptedInstall()
         // real KDE Plasma as the desktop: start it (or continue setting it up) when KDX opens
         if (realKde && !safeMode) viewModelScope.launch(guard) { delay(2500); runRealKde() }
         // automatic space saving: a minute after start, then every 30 minutes (not in safe mode)
@@ -1489,7 +1535,7 @@ class KdxState(app: Application) : AndroidViewModel(app) {
         windows.forEach { it.dispose() }
         appDisplays.values.forEach { runCatching { it.stop() } }
         bootSessions.values.forEach { s -> Thread { runCatching { s.close() } }.start() }
-        org.kdx.shell.droid.LinuxAppsService.extra = 0
+        org.kdx.shell.droid.LinuxAppsService.extra = 0; org.kdx.shell.droid.LinuxAppsService.installing = false
         org.kdx.shell.droid.LinuxAppsService.update(ctx, 0)
         androidAudio.stop(); linuxAudio?.stop()
         linuxDisplay?.stop()

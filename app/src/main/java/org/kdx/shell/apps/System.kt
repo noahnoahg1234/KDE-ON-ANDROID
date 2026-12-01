@@ -755,8 +755,8 @@ private fun DebianBlock(state: KdxState) {
         }
         else -> {
             state.debianError?.let { e ->
-                Text("Setup failed: $e", color = c.negative, fontSize = 13.sp, maxLines = 6)
-                state.debianLog.takeLast(4).forEach { Text(it, color = c.inactiveText, fontSize = 11.sp, maxLines = 1) }
+                Text("Setup failed: $e", color = c.negative, fontSize = 13.sp, maxLines = 10)
+                state.debianLog.takeLast(6).forEach { Text(it, color = c.inactiveText, fontSize = 11.sp, maxLines = 1) }
             } ?: Text("Not installed yet. Choose what it's built from:", color = c.inactiveText, fontSize = 13.sp)
             org.kdx.shell.droid.Distro.entries.forEach { d ->
                 Row(Modifier.fillMaxWidth().clickable { state.chooseLinuxBase(d) }, verticalAlignment = Alignment.CenterVertically) {
