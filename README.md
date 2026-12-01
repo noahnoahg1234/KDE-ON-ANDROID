@@ -4,8 +4,9 @@ KDX is a native Android app (Kotlin + Jetpack Compose) that brings the KDE Plasm
 desktop experience to phones, tablets and desktop-mode Android (DeX, Chromebooks, external displays).
 It runs as a **home-screen launcher**, so it can fully replace your Android home screen.
 
-### ⬇️ [Download KDX (APK)](https://github.com/noahnoahg1234/KDE-ON-ANDROID/releases/latest/download/KDX.apk)
-Always the newest build. Install it, then set KDX as your home app (see [Install](#install)).
+### ⬇️ [Download KDX with BootBox (APK)](https://github.com/noahnoahg1234/KDE-ON-ANDROID/releases/latest/download/KDX.apk)
+Always the newest build – BootBox is in every version from **3.11.0** on (your version: System Settings, top of the page).
+Install it, then set KDX as your home app (see [Install](#install)). All versions: [Releases](https://github.com/noahnoahg1234/KDE-ON-ANDROID/releases).
 
 > ### 💿 New: BootBox – boot ISOs and USB drives on your phone
 > Pick any `.iso`/`.img` file, or plug in a bootable USB stick (USB-OTG), and boot it in a virtual PC – Linux live

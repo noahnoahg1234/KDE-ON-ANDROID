@@ -83,16 +83,27 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: KDX-apk
+          path: apk
       - name: Publish the download
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
-          cp release/app-release.apk KDX.apk
+          version=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          cp apk/release/app-release.apk KDX.apk
+          cp apk/release/app-release.apk "KDX-$version.apk"
+          notes="KDX $version (built from ${GITHUB_SHA::7}) – includes **BootBox**: boot ISO images and USB drives on your phone (Kickoff → System → BootBox).
+
+          Download **KDX.apk** below and install it. Already have an older KDX from here? Uninstall it first – each build is signed differently, so Android won't update over it."
+          # a permanent release for each version (kept when newer builds come out)
+          if ! gh release view "v$version" >/dev/null 2>&1; then
+            gh release create "v$version" "KDX-$version.apk" --target "$GITHUB_SHA" --latest=false \
+              --title "KDX $version (with BootBox)" --notes "$notes"
+          fi
+          # the rolling release the README's download link points at (releases/latest/download/KDX.apk)
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest KDX.apk --target "$GITHUB_SHA" --latest \
-            --title "KDX – latest build" \
-            --notes "Newest build of KDX from ${GITHUB_SHA::7}. Download KDX.apk below and install it."
+            --title "KDX $version – latest build (with BootBox)" --notes "$notes"
