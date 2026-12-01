@@ -4,6 +4,9 @@ KDX is a native Android app (Kotlin + Jetpack Compose) that brings the KDE Plasm
 desktop experience to phones, tablets and desktop-mode Android (DeX, Chromebooks, external displays).
 It runs as a **home-screen launcher**, so it can fully replace your Android home screen.
 
+### ⬇️ [Download KDX (APK)](https://github.com/noahnoahg1234/KDE-ON-ANDROID/releases/latest/download/KDX.apk)
+Always the newest build. Install it, then set KDX as your home app (see [Install](#install)).
+
 > ### 💿 New: BootBox – boot ISOs and USB drives on your phone
 > Pick any `.iso`/`.img` file, or plug in a bootable USB stick (USB-OTG), and boot it in a virtual PC – Linux live
 > systems, installers, rescue disks, DOS, older Windows. No root needed.
@@ -401,7 +404,9 @@ event log, instead of crashing KDX and making Android restart it. Leftover X dis
 cleaned up before a display is picked (they used to run out, and starting KDE Plasma then crashed KDX on every start).
 
 ## Install
-Download `app-release.apk` from the latest **Build KDX** run in GitHub Actions (artifact `KDX-apk`) and install it.
+**[Download KDX.apk](https://github.com/noahnoahg1234/KDE-ON-ANDROID/releases/latest/download/KDX.apk)** (the newest build, from [Releases](https://github.com/noahnoahg1234/KDE-ON-ANDROID/releases/latest))
+and install it – Android asks you to allow installing from your browser or file manager the first time.
+Every build is also in GitHub Actions (latest **Build KDX** run, artifact `KDX-apk`, debug and release APKs).
 To use KDX as your home screen: *Kickoff → Leave → Default Home App*, then choose **KDX**.
 
 For Dolphin to browse all of your storage, tap **Grant** in its banner. This opens Android's "All files access" setting.
