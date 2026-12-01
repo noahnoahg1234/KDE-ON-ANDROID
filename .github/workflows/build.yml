@@ -17,6 +17,20 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
+      # Robolectric (UI tests) downloads Android's runtime from Maven Central during the tests, and that download often
+      # fails on CI runners. Fetch it first, with retries, into the local Maven folder Robolectric checks, and cache it.
+      # (Robolectric 4.14.1 + sdk 34 = 14-robolectric-10818077-i7; update this when Robolectric or the test SDK changes.)
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-14-10818077-i7
+      - name: Robolectric's Android runtime
+        run: |
+          d=~/.m2/repository/org/robolectric/android-all-instrumented/14-robolectric-10818077-i7
+          mkdir -p "$d"
+          [ -s "$d/android-all-instrumented-14-robolectric-10818077-i7.jar" ] || curl -fsSL --retry 6 --retry-all-errors --retry-delay 10 -o "$d/android-all-instrumented-14-robolectric-10818077-i7.jar" \
+            https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/14-robolectric-10818077-i7/android-all-instrumented-14-robolectric-10818077-i7.jar
+          ls -l "$d"
       - name: Unit + UI tests
         run: ./gradlew testDebugUnitTest
       - name: Build APKs
