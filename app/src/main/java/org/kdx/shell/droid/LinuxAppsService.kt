@@ -60,9 +60,13 @@ class LinuxAppsService : Service() {
         private const val NOTIFICATION_ID = 42
         private const val EXTRA_COUNT = "count"
 
-        /** Starts/updates the service for [count] open Linux apps, or stops it when there are none. */
+        /** True while the Linux system is being installed: Android mustn't end KDX in the middle of it. */
+        @Volatile var installing = false
+
+        /** Starts/updates the service for [count] open Linux apps (or an install), or stops it when there are none. */
         fun update(ctx: Context, count: Int) {
             val i = Intent(ctx, LinuxAppsService::class.java)
+            @Suppress("NAME_SHADOWING") val count = count + if (installing) 1 else 0
             if (count <= 0) { ctx.stopService(i); return }
             runCatching { ctx.startForegroundService(i.putExtra(EXTRA_COUNT, count)) }
         }
