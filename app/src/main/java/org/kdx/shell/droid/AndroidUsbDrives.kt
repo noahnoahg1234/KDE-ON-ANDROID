@@ -65,7 +65,7 @@ object AndroidUsbDrives {
     }
 
     /** Opens the drive as a disk (claims it from Android, which unmounts it while BootBox uses it). */
-    fun open(ctx: Context, d: UsbDevice, writable: Boolean): UsbScsiDisk {
+    fun open(ctx: Context, d: UsbDevice, writable: Boolean): BlockDevice {
         val um = ctx.getSystemService(Context.USB_SERVICE) as UsbManager
         if (!um.hasPermission(d)) throw IOException("no permission for the USB drive")
         val iface = massStorage(d) ?: throw IOException("not a USB drive")
