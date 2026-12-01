@@ -79,4 +79,47 @@ Filename: pool/u/unrelated.deb
         assertEquals("armhf", DebianRepo.archForAbi("armeabi-v7a"))
         assertEquals("amd64", DebianRepo.archForAbi("x86_64"))
     }
+
+    /**
+     * Ubuntu 26.04's coreutils (from its real index): uutils (Rust) is "required" and the first choice, but its
+     * commands all fail under proot ("coreutils: unknown program 'prooted-…'"), which broke installing Ubuntu.
+     */
+    @Test fun ubuntuGetsGnuCoreutilsNotUutils() {
+        val ubuntu = """
+Package: coreutils
+Priority: required
+Essential: yes
+Pre-Depends: coreutils-from-uutils | coreutils-from-gnu
+Filename: pool/c/coreutils.deb
+
+Package: coreutils-from-gnu
+Priority: optional
+Pre-Depends: gnu-coreutils
+Provides: coreutils, coreutils-from
+Filename: pool/c/coreutils-from-gnu.deb
+
+Package: coreutils-from-uutils
+Priority: required
+Pre-Depends: rust-coreutils (>> 0.1.0+git20250813), gnu-coreutils
+Provides: coreutils, coreutils-from
+Filename: pool/c/coreutils-from-uutils.deb
+
+Package: gnu-coreutils
+Priority: required
+Filename: pool/g/gnu-coreutils.deb
+
+Package: rust-coreutils
+Priority: required
+Filename: pool/r/rust-coreutils.deb
+
+Package: apt
+Priority: important
+Filename: pool/a/apt.deb
+"""
+        val repo = DebianRepo(arch = "amd64").apply { parse(ubuntu.lineSequence()) }
+        val names = repo.minbase(emptyList()).map { it.name }.toSet()
+        assertTrue(names.containsAll(setOf("coreutils", "coreutils-from-gnu", "gnu-coreutils", "apt")))
+        assertFalse(names.contains("coreutils-from-uutils"))
+        assertFalse(names.contains("rust-coreutils"))
+    }
 }
