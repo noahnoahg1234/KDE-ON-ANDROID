@@ -58,6 +58,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Build APKs
         run: ./gradlew assembleDebug assembleRelease
+      # Native code looks some Java fields up by name; if R8 renames them the app crashes with no Java error
+      # (zstd-jni: installing the Ubuntu base closed KDX). Make sure the release APK still has them.
+      - name: Check the release APK keeps fields native code needs
+        run: |
+          for n in srcPos dstPos; do
+            unzip -p app/build/outputs/apk/release/app-release.apk 'classes*.dex' | grep -qa "$n" \
+              || { echo "::error::R8 renamed zstd-jni's field $n – installing Ubuntu would crash KDX (see app/proguard-rules.pro)"; exit 1; }
+          done
+          echo "zstd-jni fields kept"
       - uses: actions/upload-artifact@v4
         with:
           name: KDX-apk
